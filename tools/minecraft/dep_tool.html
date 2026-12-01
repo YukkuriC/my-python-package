@@ -1,0 +1,876 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mod 依赖图 · 可拖拽画布</title>
+<style>
+  * { box-sizing: border-box; user-select: none; }
+  html, body { margin: 0; height: 100%; overflow: hidden;
+    font-family: 'Segoe UI', Roboto, system-ui, sans-serif;
+    background: #1a1e24; color: #eef2f5; }
+  #canvas-container { position: relative; width: 100vw; height: 100vh; overflow: hidden; background: #0f1217; }
+  canvas { display: block; cursor: grab; background: #0f1217; }
+  canvas:active { cursor: grabbing; }
+
+  .controls {
+    position: absolute; top: 18px; left: 18px; z-index: 20;
+    background: rgba(30,35,45,.88); backdrop-filter: blur(10px);
+    padding: 10px 16px; border-radius: 44px; border: 1px solid #3a4455;
+    box-shadow: 0 8px 22px rgba(0,0,0,.6);
+    display: flex; align-items: center; gap: 14px; font-size: 14px; color: #cbd5e1;
+  }
+  .controls label { display: flex; align-items: center; gap: 7px; cursor: pointer;
+    background: #232a33; padding: 6px 14px; border-radius: 30px;
+    border: 1px solid #3f4b5c; transition: .15s; }
+  .controls label:hover { background: #2e3846; border-color: #5d6f88; }
+  .controls input[type=checkbox] { width: 17px; height: 17px; cursor: pointer; accent-color: #3b82f6; }
+  .status { font-size: 13px; color: #8f9eb0; padding-left: 12px; border-left: 1px solid #3a4455; white-space: nowrap; }
+  .status span { color: #b9d0f0; font-weight: 600; }
+
+  .uploader {
+    position: absolute; top: 18px; right: 18px; z-index: 20;
+    display: flex; align-items: center; gap: 10px;
+    background: rgba(30,35,45,.88); backdrop-filter: blur(10px);
+    padding: 10px 16px; border-radius: 44px; border: 1px solid #3a4455;
+    box-shadow: 0 8px 22px rgba(0,0,0,.6);
+  }
+  .uploader button {
+    background: #2563eb; color: #fff; border: none; padding: 8px 18px;
+    border-radius: 30px; cursor: pointer; font-size: 14px; font-weight: 600;
+    transition: .15s; white-space: nowrap;
+  }
+  .uploader button:hover { background: #3b82f6; }
+  .uploader .filename { font-size: 12px; color: #8f9eb0; max-width: 180px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #file-input { display: none; }
+
+  .legend {
+    position: absolute; bottom: 18px; left: 18px; z-index: 20;
+    background: rgba(20,25,32,.82); backdrop-filter: blur(10px);
+    padding: 10px 16px; border-radius: 16px; border: 1px solid #2d3746;
+    font-size: 12.5px; color: #9aaabb; display: flex; flex-wrap: wrap; gap: 14px;
+    pointer-events: none; max-width: 90vw;
+  }
+  .legend-item { display: flex; align-items: center; gap: 6px; }
+  .legend-dot { width: 11px; height: 11px; border-radius: 50%; }
+  .legend-line { width: 22px; height: 0; border-top: 2px solid #cbd5e1; }
+  .legend-line.dashed { border-top: 2px dashed #8a9bb0; }
+  .legend-line.yellow { border-top: 2px solid #f7b84f; }
+
+  .drop-hint {
+    position: absolute; inset: 0; z-index: 30; display: flex;
+    align-items: center; justify-content: center; pointer-events: none;
+    background: rgba(15,18,23,.85); color: #93a5b8; font-size: 20px;
+    text-align: center; padding: 40px; line-height: 1.6;
+  }
+  .drop-hint.hidden { display: none; }
+  .drop-hint.active { background: rgba(37,99,235,.18); border: 2px dashed #3b82f6; color: #dbeafe; }
+  .drop-hint code { background: #232a33; padding: 2px 8px; border-radius: 6px; color: #b9d0f0; }
+
+  #tooltip {
+    position: absolute; z-index: 50; pointer-events: none;
+    background: rgba(18,22,28,.97); backdrop-filter: blur(12px);
+    border: 1px solid #3f4b5c; border-radius: 12px;
+    box-shadow: 0 12px 32px rgba(0,0,0,.7);
+    padding: 12px 14px; max-width: 440px; max-height: 70vh; overflow: hidden;
+    font-size: 12.5px; line-height: 1.55; color: #cdd8e3;
+    opacity: 0; transition: opacity .12s; white-space: normal;
+    word-break: break-word; user-select: text;
+  }
+  #tooltip.show { opacity: 1; }
+  #tooltip.locked {
+    border-color: #f7b84f;
+    box-shadow: 0 0 0 2px rgba(247,184,79,.35), 0 12px 32px rgba(0,0,0,.7);
+  }
+  #tooltip .tt-title { font-size: 15px; font-weight: 700; color: #fff; margin-bottom: 6px; }
+  #tooltip .tt-row { display: flex; gap: 8px; margin: 2px 0; }
+  #tooltip .tt-key { color: #7d8ea3; min-width: 72px; flex-shrink: 0; }
+  #tooltip .tt-val { color: #d8e2ec; }
+  #tooltip .tt-sep { height: 1px; background: #2d3746; margin: 8px 0; }
+  #tooltip .tt-deps { margin-top: 4px; }
+  #tooltip .tt-dep { display: flex; gap: 6px; margin: 2px 0; font-size: 11.5px; }
+  #tooltip .tt-dep-type { flex-shrink: 0; padding: 0 5px; border-radius: 4px; font-size: 10px; line-height: 1.6; }
+  #tooltip .tt-dep-type.required { background: #3a4a5e; color: #cbd5e1; }
+  #tooltip .tt-dep-type.optional { background: #2e3a4a; color: #8a9bb0; }
+  #tooltip .tt-dep-type.other { background: #5a4a1e; color: #f7d64f; }
+  #tooltip .tt-empty { color: #6b7a8a; font-style: italic; }
+  #tooltip .tt-tag { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 10.5px;
+    margin-left: 6px; vertical-align: middle; }
+  #tooltip .tt-tag.canon { background: #1e4b77; color: #9ccaff; }
+  #tooltip .tt-tag.noncanon { background: #6b4a2e; color: #f7c78a; }
+  #tooltip .tt-tag.placeholder { background: #4a3f6b; color: #c7b8f7; }
+  #tooltip .tt-tag.mc { background: #2e6b3e; color: #a8e6b8; }
+  #tooltip .tt-tag.locked { background: #6b5a1e; color: #f7e08a; }
+
+  .shift-hint {
+    position: absolute; bottom: 18px; right: 18px; z-index: 20;
+    background: rgba(20,25,32,.72); backdrop-filter: blur(8px);
+    padding: 8px 14px; border-radius: 30px; border: 1px solid #2d3746;
+    font-size: 12px; color: #8a9bb0; pointer-events: none;
+  }
+  .shift-hint kbd {
+    background: #232a33; border: 1px solid #3f4b5c; border-bottom-width: 2px;
+    border-radius: 5px; padding: 1px 6px; font-size: 11px; color: #cbd5e1;
+  }
+</style>
+</head>
+<body>
+<div id="canvas-container">
+  <canvas id="graph-canvas"></canvas>
+
+  <div class="controls">
+    <label>
+      <input type="checkbox" id="toggle-minecraft" checked>
+      显示 Minecraft 节点
+    </label>
+    <div class="status">节点: <span id="node-count">0</span> | 边: <span id="edge-count">0</span></div>
+  </div>
+
+  <div class="uploader">
+    <button id="upload-btn">上传 JSON</button>
+    <span class="filename" id="filename">未加载</span>
+    <input type="file" id="file-input" accept=".json,application/json">
+  </div>
+
+  <div class="legend">
+    <div class="legend-item"><span class="legend-dot" style="background:#4f9cf7"></span> Mod（承接/最大版本）</div>
+    <div class="legend-item"><span class="legend-dot" style="background:#f7b84f"></span> Mod（重复/非最大）</div>
+    <div class="legend-item"><span class="legend-dot" style="background:#9b7ef7"></span> 占位节点</div>
+    <div class="legend-item"><span class="legend-dot" style="background:#5c9e6b"></span> Minecraft</div>
+    <div class="legend-item"><span class="legend-line"></span> required</div>
+    <div class="legend-item"><span class="legend-line dashed"></span> optional</div>
+    <div class="legend-item"><span class="legend-line yellow"></span> 其它类型</div>
+  </div>
+
+  <div class="drop-hint" id="drop-hint">
+    请上传解析器导出的 JSON 文件<br>
+    <span style="font-size:14px;margin-top:10px;display:inline-block">
+      点击右上角 <code>上传 JSON</code>，或直接把 <code>.json</code> 拖进来
+    </span>
+  </div>
+
+  <div class="shift-hint">
+    <kbd>Shift</kbd> 锁定卡片 · <kbd>Shift</kbd>+点击 锁定/解锁节点 · <kbd>Shift</kbd>+拖拽 松手切换锁定
+  </div>
+
+  <div id="tooltip"></div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  // ======================= 可调参数 =======================
+  const NODE_RADIUS = 26;
+  const REPULSION = 9000;
+  const SPRING_LENGTH = 220;
+  const SPRING_STRENGTH = 0.015;
+  const DAMPING = 0.85;
+  const MAX_FORCE = 12;
+  const CENTER_PULL = 0.004;
+  const MC_ID = '__minecraft__';
+  const IGNORED_DEP = new Set(['neoforge']);
+  const NON_REQUIRED_SPRING_FACTOR = 0.35;
+  const CLICK_THRESHOLD = 5; // 屏幕像素
+
+  // ======================= DOM =======================
+  const canvas = document.getElementById('graph-canvas');
+  const ctx = canvas.getContext('2d');
+  const container = document.getElementById('canvas-container');
+  const toggleMC = document.getElementById('toggle-minecraft');
+  const nodeCountSpan = document.getElementById('node-count');
+  const edgeCountSpan = document.getElementById('edge-count');
+  const fileInput = document.getElementById('file-input');
+  const uploadBtn = document.getElementById('upload-btn');
+  const filenameSpan = document.getElementById('filename');
+  const dropHint = document.getElementById('drop-hint');
+  const tooltip = document.getElementById('tooltip');
+
+  // ======================= 状态 =======================
+  let nodes = [];
+  let edges = [];
+  let nodeMap = new Map();
+  let rawNodes = {};
+  let showMinecraft = true;
+  let hasData = false;
+
+  let transform = { x: 0, y: 0, scale: 1 };
+
+  // 交互状态
+  let isPanning = false;
+  let lastPanX = 0, lastPanY = 0;
+
+  let draggingNode = null;       // 当前拖拽的节点
+  let dragOffsetX = 0, dragOffsetY = 0;
+  let dragWasLocked = false;     // 拖拽开始时节点的 locked 状态
+  let dragWithShift = false;     // 拖拽开始时 Shift 是否按下
+  let downScreenX = 0, downScreenY = 0; // 按下时的屏幕坐标（用于判断点击）
+
+  // 悬停
+  let hoveredNode = null;
+  let mouseX = 0, mouseY = 0;
+  let mouseDirty = true;
+
+  // 卡片锁定（Shift 按住或点击后）
+  let tooltipLocked = false;
+
+  // Shift 按键状态
+  let shiftDown = false;
+
+  // ======================= 数据解析 =======================
+  function parseGraph(data) {
+    const newNodeMap = new Map();
+    const newNodes = [];
+    const newEdges = [];
+    const raw = data.nodes || {};
+    rawNodes = raw;
+    const canonical = data.canonical_by_mod_id || {};
+
+    // 可视化只展示顶层 jar，嵌套 jar 折叠进其所属顶层 jar（聚类根）
+    const topEntries = Object.entries(raw).filter(([, n]) => n.parent === null);
+
+    const clusterRootOf = (nid) => {
+      let cur = nid;
+      while (raw[cur].parent !== null) cur = raw[cur].parent;
+      return cur;
+    };
+
+    topEntries.forEach(([nid, n]) => {
+      const modId = n.mod_id || '';
+      const node = {
+        id: nid,
+        modId: modId || '(no-id)',
+        version: n.version || '',
+        name: n.name || modId || nid,
+        isPlaceholder: !!n.is_placeholder,
+        isCanonical: !!(modId && canonical[modId] === nid),
+        isMinecraft: false,
+        locked: false,
+        x: 0, y: 0, vx: 0, vy: 0,
+        fixed: false
+      };
+      newNodeMap.set(nid, node);
+      newNodes.push(node);
+    });
+
+    // modId -> 所属顶层 jar；嵌套 jar 声明（或承接）的 modId 同样归到其顶层 jar
+    const modIdToRootNids = new Map();
+    Object.keys(raw).forEach(nid => {
+      const modId = raw[nid].mod_id;
+      if (!modId) return;
+      const rootNid = clusterRootOf(nid);
+      if (!modIdToRootNids.has(modId)) modIdToRootNids.set(modId, new Set());
+      modIdToRootNids.get(modId).add(rootNid);
+    });
+
+    // 无条件创建 Minecraft 节点
+    const mc = {
+      id: MC_ID,
+      modId: 'minecraft',
+      version: '',
+      name: 'Minecraft',
+      isPlaceholder: false,
+      isCanonical: true,
+      isMinecraft: true,
+      locked: false,
+      x: 0, y: 0, vx: 0, vy: 0,
+      fixed: false
+    };
+    newNodeMap.set(MC_ID, mc);
+    newNodes.push(mc);
+
+    // 建边
+    const edgeSet = new Set();
+    const addEdge = (src, tgt, depType, depVersionRange) => {
+      if (!src || !tgt || src === tgt) return;
+      const t = (depType || 'required').toLowerCase();
+      const key = src + '|' + tgt + '|' + t;
+      if (edgeSet.has(key)) return;
+      edgeSet.add(key);
+      newEdges.push({
+        source: src,
+        target: tgt,
+        depType: t,
+        versionRange: depVersionRange || '*'
+      });
+    };
+
+    // 强制连接所有顶层 mod 到 Minecraft
+    topEntries.forEach(([nid]) => addEdge(nid, MC_ID, 'required', '*'));
+
+    // 处理 dependencies
+    topEntries.forEach(([nid, n]) => {
+      (n.dependencies || []).forEach(dep => {
+        const t = (dep.type || '').toLowerCase();
+        if (!t) return;
+        if (IGNORED_DEP.has(dep.modId)) return;
+        if (dep.modId === 'minecraft') return;
+        const rootNids = modIdToRootNids.get(dep.modId);
+        if (!rootNids) return;
+        // 依赖目标可能是嵌套 jar 里的 mod，折叠到其顶层 jar
+        const canonicalNid = canonical[dep.modId];
+        const tgt = canonicalNid ? clusterRootOf(canonicalNid) : rootNids.values().next().value;
+        addEdge(nid, tgt, t, dep.versionRange || '*');
+      });
+    });
+
+    return { nodes: newNodes, edges: newEdges, nodeMap: newNodeMap };
+  }
+
+  // ======================= 初始化图 =======================
+  function loadGraph(data) {
+    const parsed = parseGraph(data);
+    nodes = parsed.nodes;
+    edges = parsed.edges;
+    nodeMap = parsed.nodeMap;
+    hasData = true;
+    hoveredNode = null;
+    tooltipLocked = false;
+    tooltip.classList.remove('show', 'locked');
+    dropHint.classList.add('hidden');
+
+    const n = nodes.length || 1;
+    nodes.forEach((node, i) => {
+      const angle = (i / n) * Math.PI * 2;
+      const radius = 160 + Math.min(n, 20) * 12;
+      node.x = Math.cos(angle) * radius + 600;
+      node.y = Math.sin(angle) * radius + 400;
+      node.vx = 0;
+      node.vy = 0;
+      node.locked = false;
+      node.fixed = false;
+    });
+
+    transform.x = canvas.width / 2 - 600 * transform.scale;
+    transform.y = canvas.height / 2 - 400 * transform.scale;
+
+    updateCounts();
+    mouseDirty = true;
+  }
+
+  function updateCounts() {
+    if (!hasData) { nodeCountSpan.textContent = '0'; edgeCountSpan.textContent = '0'; return; }
+    let vn = 0, ve = 0;
+    nodes.forEach(n => { if (showMinecraft || !n.isMinecraft) vn++; });
+    edges.forEach(e => {
+      const s = nodeMap.get(e.source), t = nodeMap.get(e.target);
+      if (!s || !t) return;
+      if (!showMinecraft && (s.isMinecraft || t.isMinecraft)) return;
+      ve++;
+    });
+    nodeCountSpan.textContent = vn;
+    edgeCountSpan.textContent = ve;
+  }
+
+  // ======================= 物理模拟 =======================
+  function simulate() {
+    if (!hasData) return;
+    const visible = nodes.filter(n => showMinecraft || !n.isMinecraft);
+    const visibleIds = new Set(visible.map(n => n.id));
+    const vcount = visible.length;
+
+    for (let i = 0; i < vcount; i++) {
+      const a = visible[i];
+      for (let j = i + 1; j < vcount; j++) {
+        const b = visible[j];
+        let dx = a.x - b.x, dy = a.y - b.y;
+        let dist = Math.hypot(dx, dy) || 0.01;
+        if (dist < 1) dist = 1;
+        let f = REPULSION / (dist * dist);
+        if (f > MAX_FORCE) f = MAX_FORCE;
+        const fx = (dx / dist) * f, fy = (dy / dist) * f;
+        a.vx += fx; a.vy += fy;
+        b.vx -= fx; b.vy -= fy;
+      }
+    }
+
+    edges.forEach(e => {
+      const s = nodeMap.get(e.source), t = nodeMap.get(e.target);
+      if (!s || !t) return;
+      if (!showMinecraft && (s.isMinecraft || t.isMinecraft)) return;
+      if (!visibleIds.has(s.id) || !visibleIds.has(t.id)) return;
+
+      let factor = 1.0;
+      if (e.depType !== 'required') {
+        factor = Math.min(factor, NON_REQUIRED_SPRING_FACTOR);
+      }
+
+      let dx = t.x - s.x, dy = t.y - s.y;
+      let dist = Math.hypot(dx, dy) || 0.01;
+      const f = (dist - SPRING_LENGTH) * SPRING_STRENGTH * factor;
+      const fx = (dx / dist) * f, fy = (dy / dist) * f;
+      s.vx += fx; s.vy += fy;
+      t.vx -= fx; t.vy -= fy;
+    });
+
+    visible.forEach(n => {
+      n.vx += (600 - n.x) * CENTER_PULL;
+      n.vy += (400 - n.y) * CENTER_PULL;
+    });
+
+    visible.forEach(n => {
+      if (n.fixed || n.locked) return;
+      n.vx *= DAMPING; n.vy *= DAMPING;
+      n.x += n.vx * 0.3; n.y += n.vy * 0.3;
+      if (n.x < -2000) { n.x = -2000; n.vx *= -0.5; }
+      if (n.x > 3200) { n.x = 3200; n.vx *= -0.5; }
+      if (n.y < -2000) { n.y = -2000; n.vy *= -0.5; }
+      if (n.y > 2800) { n.y = 2800; n.vy *= -0.5; }
+    });
+  }
+
+  // ======================= 渲染 =======================
+  function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (!hasData) return;
+
+    ctx.save();
+    ctx.translate(transform.x, transform.y);
+    ctx.scale(transform.scale, transform.scale);
+
+    // 边
+    edges.forEach(e => {
+      const s = nodeMap.get(e.source), t = nodeMap.get(e.target);
+      if (!s || !t) return;
+      if (!showMinecraft && (s.isMinecraft || t.isMinecraft)) return;
+
+      ctx.beginPath();
+      ctx.moveTo(s.x, s.y);
+      ctx.lineTo(t.x, t.y);
+
+      if (e.depType === 'required') {
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([]);
+      } else if (e.depType === 'optional') {
+        ctx.strokeStyle = '#8a9bb0';
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([6, 6]);
+      } else {
+        ctx.strokeStyle = '#f7b84f';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([]);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+    });
+
+    // 节点
+    nodes.forEach(n => {
+      if (!showMinecraft && n.isMinecraft) return;
+
+      let fill, stroke, text;
+      if (n.isMinecraft) {
+        fill = '#2e6b3e'; stroke = '#8bc34a'; text = '#e0f2e1';
+      } else if (n.isPlaceholder) {
+        fill = '#4a3f6b'; stroke = '#b09cf0'; text = '#ddd6fe';
+      } else if (n.isCanonical) {
+        fill = '#1e4b77'; stroke = '#4f9cf7'; text = '#ffffff';
+      } else {
+        fill = '#6b4a2e'; stroke = '#f7b84f'; text = '#fff3e0';
+      }
+
+      const isHover = (hoveredNode && hoveredNode.id === n.id);
+
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, NODE_RADIUS, 0, Math.PI * 2);
+      ctx.fillStyle = fill; ctx.fill();
+
+      if (n.locked) {
+        ctx.strokeStyle = '#f7d64f';
+        ctx.lineWidth = 3.5;
+      } else if (isHover) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 3.5;
+      } else {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = 2.5;
+      }
+      ctx.stroke();
+
+      if (n.locked) {
+        ctx.font = '10px sans-serif';
+        ctx.fillStyle = '#f7d64f';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('🔒', n.x + NODE_RADIUS - 4, n.y - NODE_RADIUS + 4);
+      }
+
+      ctx.font = 'bold 12px "Segoe UI", Roboto, sans-serif';
+      ctx.fillStyle = text;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      let label = n.isMinecraft ? 'Minecraft' : n.modId;
+      if (label.length > 12) label = label.slice(0, 10) + '…';
+      ctx.fillText(label, n.x, n.y - 3);
+
+      if (n.version) {
+        ctx.font = '9px "Segoe UI", Roboto, sans-serif';
+        ctx.fillStyle = '#b0c0d0';
+        let v = n.version;
+        if (v.length > 10) v = v.slice(0, 8) + '…';
+        ctx.fillText(v, n.x, n.y + 12);
+      }
+
+      if (n.isPlaceholder) {
+        ctx.font = '8px sans-serif';
+        ctx.fillStyle = '#b09cf0';
+        ctx.fillText('占位', n.x, n.y - NODE_RADIUS - 8);
+      }
+    });
+
+    ctx.restore();
+  }
+
+  // ======================= 动画循环 =======================
+  function animate() {
+    simulate();
+    draw();
+    if (mouseDirty) {
+      updateHover();
+      mouseDirty = false;
+    }
+    requestAnimationFrame(animate);
+  }
+
+  // ======================= 坐标变换 =======================
+  function screenToWorld(px, py) {
+    return { x: (px - transform.x) / transform.scale, y: (py - transform.y) / transform.scale };
+  }
+
+  // ======================= 悬停检测与卡片 =======================
+  function updateHover() {
+    if (!hasData) {
+      if (hoveredNode) { hoveredNode = null; tooltip.classList.remove('show', 'locked'); }
+      return;
+    }
+    if (tooltipLocked) return;
+
+    const w = screenToWorld(mouseX, mouseY);
+    let hit = null;
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      const n = nodes[i];
+      if (!showMinecraft && n.isMinecraft) continue;
+      if (Math.hypot(w.x - n.x, w.y - n.y) <= NODE_RADIUS) { hit = n; break; }
+    }
+
+    if (hit !== hoveredNode) {
+      hoveredNode = hit;
+      if (hit) {
+        renderTooltip(hit);
+        tooltip.classList.add('show');
+        tooltip.classList.remove('locked');
+      } else {
+        tooltip.classList.remove('show', 'locked');
+      }
+    }
+
+    if (hoveredNode && !tooltipLocked) positionTooltip();
+  }
+
+  function positionTooltip() {
+    const pad = 16;
+    const tw = tooltip.offsetWidth;
+    const th = tooltip.offsetHeight;
+    let x = mouseX + 18;
+    let y = mouseY + 18;
+    if (x + tw > canvas.width - pad) x = mouseX - tw - 18;
+    if (y + th > canvas.height - pad) y = mouseY - th - 18;
+    if (x < pad) x = pad;
+    if (y < pad) y = pad;
+    tooltip.style.left = x + 'px';
+    tooltip.style.top = y + 'px';
+  }
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function renderTooltip(node) {
+    const raw = rawNodes[node.id] || {};
+    const rows = [];
+
+    rows.push(`<div class="tt-title">${esc(node.isMinecraft ? 'Minecraft' : (raw.name || node.modId))}</div>`);
+
+    let tag = '';
+    if (node.isMinecraft) tag = '<span class="tt-tag mc">虚拟节点</span>';
+    else if (node.isPlaceholder) tag = '<span class="tt-tag placeholder">占位</span>';
+    else if (node.isCanonical) tag = '<span class="tt-tag canon">承接/最大版本</span>';
+    else tag = '<span class="tt-tag noncanon">非最大版本</span>';
+
+    if (node.locked) tag += '<span class="tt-tag locked">已锁定</span>';
+    if (tooltipLocked) tag += '<span class="tt-tag locked">卡片已锁定</span>';
+
+    rows.push(`<div class="tt-row"><span class="tt-key">节点</span><span class="tt-val">${esc(node.id)}${tag}</span></div>`);
+
+    if (node.isMinecraft) {
+      rows.push('<div class="tt-row"><span class="tt-key">说明</span><span class="tt-val">所有 Mod 强制连接的虚拟节点</span></div>');
+    } else {
+      rows.push(`<div class="tt-row"><span class="tt-key">modId</span><span class="tt-val">${esc(node.modId)}</span></div>`);
+      if (node.version) rows.push(`<div class="tt-row"><span class="tt-key">版本</span><span class="tt-val">${esc(node.version)}</span></div>`);
+      if (raw.name) rows.push(`<div class="tt-row"><span class="tt-key">名称</span><span class="tt-val">${esc(raw.name)}</span></div>`);
+      if (raw.jar_path) rows.push(`<div class="tt-row"><span class="tt-key">文件</span><span class="tt-val">${esc(raw.jar_path)}</span></div>`);
+      if (raw.inner_path) rows.push(`<div class="tt-row"><span class="tt-key">内部路径</span><span class="tt-val">${esc(raw.inner_path)}</span></div>`);
+      if (raw.parent) rows.push(`<div class="tt-row"><span class="tt-key">父节点</span><span class="tt-val">${esc(raw.parent)}</span></div>`);
+
+      const jj = raw.jarjar || {};
+      if (jj.group || jj.artifact || jj.version) {
+        rows.push(`<div class="tt-row"><span class="tt-key">jarjar</span><span class="tt-val">${esc(jj.group || '?')}:${esc(jj.artifact || '?')}:${esc(jj.version || '?')}</span></div>`);
+      }
+
+      const deps = raw.dependencies || [];
+      rows.push('<div class="tt-sep"></div>');
+      rows.push(`<div class="tt-row"><span class="tt-key">依赖</span><span class="tt-val">${deps.length} 条</span></div>`);
+      if (deps.length === 0) {
+        rows.push('<div class="tt-empty">（无依赖声明）</div>');
+      } else {
+        rows.push('<div class="tt-deps">');
+        deps.forEach(d => {
+          const t = (d.type || 'required').toLowerCase();
+          const cls = t === 'required' ? 'required' : (t === 'optional' ? 'optional' : 'other');
+          rows.push(
+            `<div class="tt-dep">` +
+            `<span class="tt-dep-type ${cls}">${esc(t)}</span>` +
+            `<span>${esc(d.modId)}</span>` +
+            `<span style="color:#7d8ea3">${esc(d.versionRange || '*')}</span>` +
+            `</div>`
+          );
+        });
+        rows.push('</div>');
+      }
+
+      const children = raw.children || [];
+      if (children.length) {
+        rows.push('<div class="tt-sep"></div>');
+        rows.push(`<div class="tt-row"><span class="tt-key">嵌套 jar</span><span class="tt-val">${children.length} 个</span></div>`);
+        children.forEach(c => {
+          rows.push(`<div class="tt-dep"><span style="color:#7d8ea3">${esc(c)}</span></div>`);
+        });
+      }
+    }
+
+    tooltip.innerHTML = rows.join('');
+  }
+
+  // ======================= Shift 锁定卡片 =======================
+  function lockTooltip() {
+    if (!hasData) return;
+    if (!hoveredNode) return;
+    if (tooltipLocked) return;
+    tooltipLocked = true;
+    tooltip.classList.add('locked', 'show');
+    renderTooltip(hoveredNode);
+  }
+
+  function unlockTooltip() {
+    tooltipLocked = false;
+    tooltip.classList.remove('locked');
+    mouseDirty = true;
+  }
+
+  // ======================= 画布尺寸 =======================
+  function resizeCanvas() {
+    const rect = container.getBoundingClientRect();
+    canvas.width = rect.width;
+    canvas.height = rect.height;
+  }
+
+  // ======================= 鼠标事件 =======================
+  function onMouseDown(e) {
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+
+    downScreenX = mx;
+    downScreenY = my;
+
+    if (hasData) {
+      const w = screenToWorld(mx, my);
+      let hit = null;
+      for (let i = nodes.length - 1; i >= 0; i--) {
+        const n = nodes[i];
+        if (!showMinecraft && n.isMinecraft) continue;
+        if (Math.hypot(w.x - n.x, w.y - n.y) <= NODE_RADIUS) { hit = n; break; }
+      }
+      if (hit) {
+        draggingNode = hit;
+        hit.fixed = true;
+        dragWasLocked = hit.locked;
+        dragWithShift = e.shiftKey || shiftDown;
+        dragOffsetX = w.x - hit.x;
+        dragOffsetY = w.y - hit.y;
+        canvas.style.cursor = 'grabbing';
+        return;
+      } else {
+        // 点击空白处：如果卡片锁定则解锁
+        if (tooltipLocked) unlockTooltip();
+      }
+    }
+
+    isPanning = true;
+    lastPanX = mx; lastPanY = my;
+    canvas.style.cursor = 'grabbing';
+  }
+
+  function onMouseMove(e) {
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+    mouseX = mx; mouseY = my;
+    mouseDirty = true;
+
+    if (draggingNode) {
+      const w = screenToWorld(mx, my);
+      draggingNode.x = w.x - dragOffsetX;
+      draggingNode.y = w.y - dragOffsetY;
+      draggingNode.vx = 0; draggingNode.vy = 0;
+      if (!tooltipLocked && hoveredNode) positionTooltip();
+    } else if (isPanning) {
+      transform.x += mx - lastPanX;
+      transform.y += my - lastPanY;
+      lastPanX = mx; lastPanY = my;
+      if (!tooltipLocked && hoveredNode) positionTooltip();
+    } else if (hoveredNode && !tooltipLocked) {
+      positionTooltip();
+    }
+  }
+
+  function onMouseUp(e) {
+    if (draggingNode) {
+      const rect = canvas.getBoundingClientRect();
+      const upX = e.clientX - rect.left, upY = e.clientY - rect.top;
+      const moved = Math.hypot(upX - downScreenX, upY - downScreenY);
+      const isClick = moved < CLICK_THRESHOLD;
+
+      if (dragWithShift) {
+        // Shift + 点击 / Shift + 拖拽松手：切换锁定
+        draggingNode.locked = !dragWasLocked;
+      }
+      // 非 Shift 拖拽：不改变 locked，仅释放临时固定
+      draggingNode.fixed = false;
+      draggingNode = null;
+      mouseDirty = true;
+    }
+    isPanning = false;
+    canvas.style.cursor = 'grab';
+  }
+
+  function onWheel(e) {
+    e.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+    const w = screenToWorld(mx, my);
+
+    let scale = transform.scale * (e.deltaY > 0 ? 0.9 : 1.1);
+    scale = Math.min(Math.max(scale, 0.15), 3.5);
+    transform.x = mx - w.x * scale;
+    transform.y = my - w.y * scale;
+    transform.scale = scale;
+    mouseDirty = true;
+    if (!tooltipLocked && hoveredNode) positionTooltip();
+  }
+
+  // ======================= 文件加载 =======================
+  function loadFile(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const data = JSON.parse(reader.result);
+        if (!data || typeof data !== 'object' || !data.nodes) {
+          throw new Error('缺少 nodes 字段，不是解析器导出的 JSON');
+        }
+        loadGraph(data);
+        filenameSpan.textContent = file.name;
+        filenameSpan.title = file.name;
+      } catch (err) {
+        alert('JSON 解析失败：\n' + err.message);
+      }
+    };
+    reader.readAsText(file, 'utf-8');
+  }
+
+  // ======================= 事件绑定 =======================
+  uploadBtn.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (f) loadFile(f);
+    fileInput.value = '';
+  });
+
+  ['dragenter', 'dragover'].forEach(ev => {
+    window.addEventListener(ev, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dropHint.classList.add('active');
+      dropHint.classList.remove('hidden');
+    });
+  });
+  ['dragleave', 'drop'].forEach(ev => {
+    window.addEventListener(ev, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dropHint.classList.remove('active');
+      if (hasData) dropHint.classList.add('hidden');
+    });
+  });
+  window.addEventListener('drop', (e) => {
+    const files = e.dataTransfer && e.dataTransfer.files;
+    if (files && files.length) {
+      const f = Array.from(files).find(x => x.name.toLowerCase().endsWith('.json')) || files[0];
+      loadFile(f);
+    }
+  });
+
+  toggleMC.addEventListener('change', (e) => {
+    showMinecraft = e.target.checked;
+    if (!showMinecraft && hoveredNode && hoveredNode.isMinecraft) {
+      hoveredNode = null;
+      tooltipLocked = false;
+      tooltip.classList.remove('show', 'locked');
+    }
+    updateCounts();
+    mouseDirty = true;
+  });
+
+  // 绑定（只绑定一次）
+  canvas.addEventListener('mousedown', onMouseDown);
+  window.addEventListener('mousemove', onMouseMove);
+  window.addEventListener('mouseup', onMouseUp);
+  canvas.addEventListener('wheel', onWheel, { passive: false });
+  canvas.addEventListener('mouseleave', () => {
+    if (!tooltipLocked) {
+      hoveredNode = null;
+      tooltip.classList.remove('show');
+    }
+  });
+
+  // Shift 监听
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Shift' && !shiftDown) {
+      shiftDown = true;
+      lockTooltip();
+    }
+  });
+  window.addEventListener('keyup', (e) => {
+    if (e.key === 'Shift' && shiftDown) {
+      shiftDown = false;
+      // 松开 Shift 不自动解锁卡片
+    }
+  });
+
+  window.addEventListener('resize', resizeCanvas);
+
+  // ======================= 启动 =======================
+  function start() {
+    resizeCanvas();
+    transform.x = 0; transform.y = 0; transform.scale = 1;
+    dropHint.classList.remove('hidden');
+    animate();
+  }
+
+  start();
+})();
+</script>
+</body>
+</html>
