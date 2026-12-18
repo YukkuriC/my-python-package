@@ -66,7 +66,8 @@ def gen_file(env, template, target, render_args=None):
     if not render_args:
         render_args = globals()
     print(os.path.relpath(template), '->', os.path.relpath(target))
-    with open(os.path.join(target), 'w', encoding='utf-8') as f:
+    os.makedirs(os.path.dirname(target), exist_ok=1)
+    with open(target, 'w', encoding='utf-8') as f:
         print(env.get_template(template).render(**render_args), file=f)
 
 
